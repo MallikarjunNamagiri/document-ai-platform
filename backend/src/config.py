@@ -16,6 +16,9 @@ load_env_file(BACKEND_DIR / ".env")
 
 if os.getenv("VERCEL"):
     DATA_DIR = Path("/tmp/data")
+    # Only /tmp is writable on Vercel, and the embedding model download writes under HF_HOME.
+    # Must run before huggingface_hub is imported, which reads this once.
+    os.environ.setdefault("HF_HOME", "/tmp/huggingface")
 else:
     DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)

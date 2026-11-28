@@ -2,7 +2,10 @@
 Without it every upload returns the Next.js 404 page."""
 import importlib
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
@@ -45,3 +48,31 @@ def test_backend_entrypoint_serves_the_upload_route_with_its_api_prefix():
 def test_no_top_level_keys_that_vercel_rejects_alongside_services():
     rejected = {"functions", "framework", "installCommand", "buildCommand", "devCommand", "outputDirectory"}
     assert not rejected & _config().keys()
+
+
+def _hf_paths_after_booting_the_app(vercel: bool) -> list[str]:
+    """Fresh interpreter: huggingface_hub reads its cache locations once, at import time."""
+    env = {k: v for k, v in os.environ.items() if k not in ("VERCEL", "HF_HOME", "HF_XET_CACHE", "HF_HUB_CACHE")}
+    if vercel:
+        env["VERCEL"] = "1"
+    code = (
+        "import src.main\n"
+        "from huggingface_hub import constants as c\n"
+        "print(c.HF_HOME); print(c.HF_HUB_CACHE); print(c.HF_XET_CACHE)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=REPO / "backend", env=env, capture_output=True, text=True, timeout=120
+    )
+    assert result.returncode == 0, result.stderr[-1500:]
+    return [Path(line).as_posix() for line in result.stdout.splitlines()[-3:]]
+
+
+def test_on_vercel_model_downloads_only_write_under_tmp():
+    # Everything outside /tmp is read-only there, so the embedding model download fails.
+    for path in _hf_paths_after_booting_the_app(vercel=True):
+        assert path.startswith("/tmp/"), path
+
+
+def test_off_vercel_the_default_model_cache_is_left_alone():
+    for path in _hf_paths_after_booting_the_app(vercel=False):
+        assert not path.startswith("/tmp/"), path
