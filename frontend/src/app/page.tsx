@@ -15,6 +15,7 @@ import {
   RagasMetrics,
 } from "@/lib/api";
 import { formatMetric } from "@/lib/format";
+import { engineLabels } from "@/lib/status";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -49,6 +50,8 @@ export default function DocumentAIChat() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
+
+  const labels = engineLabels(status);
 
   const refreshTelemetry = async () => {
     try {
@@ -211,7 +214,7 @@ export default function DocumentAIChat() {
           setLoading(false);
           refreshTelemetry();
 
-          if (!meta.cached && meta.contexts?.length > 0) {
+          if (labels.canEvaluate && !meta.cached && meta.contexts?.length > 0) {
             runEvaluationForTurn(
               currentAssistantIdx,
               queryText,
@@ -310,21 +313,21 @@ export default function DocumentAIChat() {
               <div className="flex items-center justify-between">
                 <span className="text-gray-400">Evaluation Engine</span>
                 <span className="font-semibold text-amber-400 font-mono text-[11px]">
-                  RAGAS Active
+                  {labels.evaluation}
                 </span>
               </div>
 
               <div className="flex items-center justify-between">
                 <span className="text-gray-400">Retrieval</span>
                 <span className="font-semibold text-gray-200">
-                  {status?.retrieval || "Hybrid + Guardrail"}
+                  {labels.retrieval}
                 </span>
               </div>
 
               <div className="flex items-center justify-between">
                 <span className="text-gray-400">Guardrail</span>
                 <span className="font-mono text-gray-200">
-                  {status?.guardrail || "Cutoff (0.45)"}
+                  {labels.guardrail}
                 </span>
               </div>
 

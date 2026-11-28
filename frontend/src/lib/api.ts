@@ -37,6 +37,7 @@ export interface SystemStatus {
   vector_status: string;
   retrieval: string;
   guardrail: string;
+  evaluation: string;
   semantic_cache_count: string;
   match_threshold: string;
 }

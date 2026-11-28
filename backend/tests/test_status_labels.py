@@ -1,0 +1,42 @@
+"""/api/status feeds the on-screen engine card, so it must only describe what actually runs."""
+import importlib.util
+
+import pytest
+from fastapi.testclient import TestClient
+
+from src.api import endpoints
+from src.main import app
+
+
+@pytest.fixture
+def status(monkeypatch):
+    monkeypatch.setattr(endpoints, "get_cached_queries_count", lambda: 0)
+
+    real_find_spec = importlib.util.find_spec
+
+    def fetch(installed: set):
+        def find_spec(name, *args):
+            if name in ("ragas", "datasets"):
+                return object() if name in installed else None
+            return real_find_spec(name, *args)
+
+        monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+        return TestClient(app).get("/api/status").json()
+
+    return fetch
+
+
+def test_retrieval_is_described_as_plain_vector_search(status):
+    assert status(set())["retrieval"] == "Vector (top 4)"
+
+
+def test_guardrail_is_not_claimed_while_no_score_cutoff_is_applied(status):
+    assert status(set())["guardrail"] == "Not enabled"
+
+
+@pytest.mark.parametrize(
+    "installed, label",
+    [(set(), "Not enabled"), ({"ragas"}, "Not enabled"), ({"ragas", "datasets"}, "RAGAS")],
+)
+def test_evaluation_is_only_claimed_when_its_libraries_are_installed(status, installed, label):
+    assert status(installed)["evaluation"] == label

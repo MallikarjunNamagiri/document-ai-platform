@@ -1,3 +1,4 @@
+import importlib.util
 import sys
 import types
 from typing import List, Dict, Any
@@ -9,6 +10,11 @@ from src.core.models import get_eval_llm, get_embeddings
 
 class EvaluationUnavailable(RuntimeError):
     """Raised when the optional evaluation libraries (ragas, datasets) are not installed."""
+
+
+def is_evaluation_available() -> bool:
+    """True when the optional libraries are installed; checked without importing these heavy packages."""
+    return all(importlib.util.find_spec(name) is not None for name in ("ragas", "datasets"))
 
 
 def _install_vertexai_compat() -> None:

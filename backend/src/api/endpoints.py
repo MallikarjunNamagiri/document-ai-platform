@@ -10,14 +10,16 @@ from src.api.schemas import QueryRequest
 from src.core.models import get_llm
 from src.core.cache import check_semantic_cache, store_semantic_cache, get_cached_queries_count
 from src.services.router import is_greeting_query, contextualize_question
-from src.services.evaluator import run_ragas_evaluation, EvaluationUnavailable
+from src.services.evaluator import run_ragas_evaluation, is_evaluation_available, EvaluationUnavailable
 from src.services.ingestion import process_pdf_in_memory, index_chunks_to_qdrant, QdrantNotConfigured
 from src.services.qdrant_ops import get_registered_documents_from_qdrant, search_qdrant_with_doc_filter
-from src.config import MAX_UPLOAD_BYTES, GROQ_MODEL, GUARDRAIL_CONFIDENCE_THRESHOLD, SEMANTIC_SIMILARITY_THRESHOLD
+from src.config import MAX_UPLOAD_BYTES, GROQ_MODEL, SEMANTIC_SIMILARITY_THRESHOLD
 from langchain_core.prompts import ChatPromptTemplate
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+RETRIEVAL_TOP_K = 4
 
 class SelectDocRequest(BaseModel):
     filename: Optional[str] = None
@@ -116,7 +118,7 @@ async def chat_stream(payload: QueryRequest):
 
     # Fetch relevant chunks directly from Qdrant metadata
     try:
-        docs = search_qdrant_with_doc_filter(search_query, doc_hash, top_k=4)
+        docs = search_qdrant_with_doc_filter(search_query, doc_hash, top_k=RETRIEVAL_TOP_K)
     except QdrantNotConfigured as exc:
         raise HTTPException(status_code=503, detail=f"Vector database is not configured. {exc}")
     except Exception:
@@ -165,8 +167,9 @@ async def get_system_status():
         "model": GROQ_MODEL,
         "vector_db": "Qdrant Cloud",
         "vector_status": "Ready",
-        "retrieval": "Hybrid + Guardrail",
-        "guardrail": f"Cutoff ({GUARDRAIL_CONFIDENCE_THRESHOLD})",
+        "retrieval": f"Vector (top {RETRIEVAL_TOP_K})",
+        "guardrail": "Not enabled",  # core/guardrails.py is not wired into the chat flow
+        "evaluation": "RAGAS" if is_evaluation_available() else "Not enabled",
         "semantic_cache_count": f"{cached_count} cached",
         "match_threshold": f"{int(SEMANTIC_SIMILARITY_THRESHOLD * 100)}%"
     }
