@@ -1,10 +1,7 @@
 import os
 import json
+import re
 import numpy as np
-import hashlib
-from langchain_community.vectorstores import FAISS
-from langchain_core.documents import Document
-from src.config import QUERY_CACHE_DIR, QUERY_JSON_PATH, SEMANTIC_SIMILARITY_THRESHOLD
 from typing import Optional, Dict, Any, List
 from upstash_redis import Redis
 from src.core.models import get_embeddings
@@ -29,33 +26,20 @@ def _cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
     return float(np.dot(a, b) / (norm_a * norm_b))
 
 
-def load_query_json() -> dict:
-    if QUERY_JSON_PATH.exists():
-        try:
-            with open(QUERY_JSON_PATH, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return {}
-    return {}
+_NUMBER = re.compile(r"\d+(?:\.\d+)*")
+_NEGATION = re.compile(r"\b(?:not|no|never|without|cannot)\b|n['’]t\b")
+_EXCLUSION = re.compile(r"\b(?:exclu\w*|except\w*)")
 
-def save_query_json(data: dict):
-    with open(QUERY_JSON_PATH, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
 
-def get_query_cache_vectorstore():
-    embeddings = get_embeddings()
-    index_file = QUERY_CACHE_DIR / "index.faiss"
-    pickle_file = QUERY_CACHE_DIR / "index.pkl"
-    if index_file.exists() and pickle_file.exists():
-        try:
-            return FAISS.load_local(
-                str(QUERY_CACHE_DIR),
-                embeddings,
-                allow_dangerous_deserialization=True,
-            )
-        except Exception:
-            return None
-    return None
+def _specifics(question: str):
+    """Details that change the answer but barely move an embedding similarity score."""
+    text = question.lower()
+    return (
+        sorted(set(_NUMBER.findall(text))),  # clause 6.2 vs 6.3
+        bool(_NEGATION.search(text)),        # include vs not include
+        bool(_EXCLUSION.search(text)),       # included vs excluded
+    )
+
 
 def check_semantic_cache(
     query: str, 
@@ -81,11 +65,12 @@ def check_semantic_cache(
 
         best_match = None
         highest_score = -1.0
+        asked = _specifics(query)
 
         for item_key, raw_entry in cached_items.items():
             entry = json.loads(raw_entry) if isinstance(raw_entry, str) else raw_entry
             entry_vector = entry.get("vector")
-            if not entry_vector:
+            if not entry_vector or _specifics(entry.get("query") or item_key) != asked:
                 continue
 
             score = _cosine_similarity(query_vector, entry_vector)

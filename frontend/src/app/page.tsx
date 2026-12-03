@@ -14,6 +14,8 @@ import {
   SystemStatus,
   RagasMetrics,
 } from "@/lib/api";
+import { formatMetric } from "@/lib/format";
+import { engineLabels } from "@/lib/status";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -48,6 +50,8 @@ export default function DocumentAIChat() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
+
+  const labels = engineLabels(status);
 
   const refreshTelemetry = async () => {
     try {
@@ -210,7 +214,7 @@ export default function DocumentAIChat() {
           setLoading(false);
           refreshTelemetry();
 
-          if (!meta.cached && meta.contexts?.length > 0) {
+          if (labels.canEvaluate && !meta.cached && meta.contexts?.length > 0) {
             runEvaluationForTurn(
               currentAssistantIdx,
               queryText,
@@ -279,7 +283,7 @@ export default function DocumentAIChat() {
                   className="font-mono text-[11px] text-amber-400/90 truncate max-w-[140px]"
                   title={status?.model || "llama-3.3-70b-versatile"}
                 >
-                  {status?.model || "llama-3.3-70b-versatile"}
+                  {status?.model || "openai/gpt-oss-20b"}
                 </span>
               </div>
 
@@ -309,21 +313,21 @@ export default function DocumentAIChat() {
               <div className="flex items-center justify-between">
                 <span className="text-gray-400">Evaluation Engine</span>
                 <span className="font-semibold text-amber-400 font-mono text-[11px]">
-                  RAGAS Active
+                  {labels.evaluation}
                 </span>
               </div>
 
               <div className="flex items-center justify-between">
                 <span className="text-gray-400">Retrieval</span>
                 <span className="font-semibold text-gray-200">
-                  {status?.retrieval || "Hybrid + Guardrail"}
+                  {labels.retrieval}
                 </span>
               </div>
 
               <div className="flex items-center justify-between">
                 <span className="text-gray-400">Guardrail</span>
                 <span className="font-mono text-gray-200">
-                  {status?.guardrail || "Cutoff (0.45)"}
+                  {labels.guardrail}
                 </span>
               </div>
 
@@ -576,7 +580,7 @@ export default function DocumentAIChat() {
                                 Faithfulness
                               </div>
                               <div className="text-sm font-mono font-bold text-emerald-400 mt-0.5">
-                                {(m.evalMetrics.faithfulness * 100).toFixed(0)}%
+                                {formatMetric(m.evalMetrics.faithfulness)}
                               </div>
                               <div className="text-[9px] text-gray-500">
                                 Groundedness
@@ -588,10 +592,7 @@ export default function DocumentAIChat() {
                                 Context Relevancy
                               </div>
                               <div className="text-sm font-mono font-bold text-sky-400 mt-0.5">
-                                {(
-                                  m.evalMetrics.context_relevancy * 100
-                                ).toFixed(0)}
-                                %
+                                {formatMetric(m.evalMetrics.context_relevancy)}
                               </div>
                               <div className="text-[9px] text-gray-500">
                                 Retriever Signal
@@ -603,10 +604,7 @@ export default function DocumentAIChat() {
                                 Answer Correctness
                               </div>
                               <div className="text-sm font-mono font-bold text-amber-400 mt-0.5">
-                                {(
-                                  m.evalMetrics.answer_correctness * 100
-                                ).toFixed(0)}
-                                %
+                                {formatMetric(m.evalMetrics.answer_correctness)}
                               </div>
                               <div className="text-[9px] text-gray-500">
                                 Semantic Alignment

@@ -15,7 +15,8 @@ out/
 .env.local
 .env.*.local
 backend/.env
-frontend/.env.localbackend/.env
+frontend/.env.local
+backend/.env
 .env
 _brag-tmp/
 brag-output/
@@ -26,6 +27,13 @@ brag-output/
 __pycache__/
 faiss_index/
 faiss_index_data/
+
+# other
+brag-output/
+brag-output-2026-10-04-125516/
+
+# local-only notes and scripts, never pushed
+docs/
 
 # agent files
 .agent/
