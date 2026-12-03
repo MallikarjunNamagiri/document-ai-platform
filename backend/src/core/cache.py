@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import numpy as np
 from typing import Optional, Dict, Any, List
 from upstash_redis import Redis
@@ -23,6 +24,21 @@ def _cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
     if norm_a == 0 or norm_b == 0:
         return 0.0
     return float(np.dot(a, b) / (norm_a * norm_b))
+
+
+_NUMBER = re.compile(r"\d+(?:\.\d+)*")
+_NEGATION = re.compile(r"\b(?:not|no|never|without|cannot)\b|n['’]t\b")
+_EXCLUSION = re.compile(r"\b(?:exclu\w*|except\w*)")
+
+
+def _specifics(question: str):
+    """Details that change the answer but barely move an embedding similarity score."""
+    text = question.lower()
+    return (
+        sorted(set(_NUMBER.findall(text))),  # clause 6.2 vs 6.3
+        bool(_NEGATION.search(text)),        # include vs not include
+        bool(_EXCLUSION.search(text)),       # included vs excluded
+    )
 
 
 def check_semantic_cache(
@@ -49,11 +65,12 @@ def check_semantic_cache(
 
         best_match = None
         highest_score = -1.0
+        asked = _specifics(query)
 
         for item_key, raw_entry in cached_items.items():
             entry = json.loads(raw_entry) if isinstance(raw_entry, str) else raw_entry
             entry_vector = entry.get("vector")
-            if not entry_vector:
+            if not entry_vector or _specifics(entry.get("query") or item_key) != asked:
                 continue
 
             score = _cosine_similarity(query_vector, entry_vector)

@@ -30,3 +30,6 @@ faiss_index_data/
 # other
 brag-output/
 brag-output-2026-10-04-125516/
+
+# local-only notes and scripts, never pushed
+docs/
