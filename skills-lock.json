@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "linkedin-marketing": {
+      "source": "sergebulaev/linkedin-skills",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "d856c4b48022dab0e657aec70ac4f5d49fe5e01b2aaa3fdd29fd687707bef70e"
+    }
+  }
+}
