@@ -8,12 +8,13 @@ from fastapi.responses import StreamingResponse
 
 from src.api.schemas import QueryRequest
 from src.core.models import get_llm
+from src.core.guardrails import question_problem, drop_weak_passages
 from src.core.cache import check_semantic_cache, store_semantic_cache, get_cached_queries_count
 from src.services.router import is_greeting_query, contextualize_question
 from src.services.evaluator import run_ragas_evaluation, is_evaluation_available, EvaluationUnavailable
 from src.services.ingestion import process_pdf_in_memory, index_chunks_to_qdrant, QdrantNotConfigured
 from src.services.qdrant_ops import get_registered_documents_from_qdrant, search_qdrant_with_doc_filter
-from src.config import MAX_UPLOAD_BYTES, GROQ_MODEL, SEMANTIC_SIMILARITY_THRESHOLD
+from src.config import MAX_UPLOAD_BYTES, GROQ_MODEL, SEMANTIC_SIMILARITY_THRESHOLD, MIN_RELEVANCE_SCORE
 from langchain_core.prompts import ChatPromptTemplate
 
 router = APIRouter()
@@ -91,6 +92,11 @@ async def chat_stream(payload: QueryRequest):
     question = payload.question.strip()
     doc_hash = payload.document_hash
 
+    # Input guardrail: refuse before any model, cache or database work
+    problem = question_problem(question)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+
     # Greeting Interceptor
     if is_greeting_query(question):
         async def greeting_generator():
@@ -124,6 +130,9 @@ async def chat_stream(payload: QueryRequest):
     except Exception:
         logger.exception("Document search failed")
         raise HTTPException(status_code=502, detail="Document search failed. Please try again shortly.")
+
+    # Relevance guardrail: very weak passages are not used as evidence
+    docs = drop_weak_passages(docs)
 
     if not docs:
         async def empty_generator():
@@ -168,7 +177,7 @@ async def get_system_status():
         "vector_db": "Qdrant Cloud",
         "vector_status": "Ready",
         "retrieval": f"Vector (top {RETRIEVAL_TOP_K})",
-        "guardrail": "Not enabled",  # core/guardrails.py is not wired into the chat flow
+        "guardrail": f"Basic (min {MIN_RELEVANCE_SCORE:.2f})",
         "evaluation": "RAGAS" if is_evaluation_available() else "Not enabled",
         "semantic_cache_count": f"{cached_count} cached",
         "match_threshold": f"{int(SEMANTIC_SIMILARITY_THRESHOLD * 100)}%"

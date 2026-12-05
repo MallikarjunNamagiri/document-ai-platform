@@ -30,8 +30,8 @@ def test_retrieval_is_described_as_plain_vector_search(status):
     assert status(set())["retrieval"] == "Vector (top 4)"
 
 
-def test_guardrail_is_not_claimed_while_no_score_cutoff_is_applied(status):
-    assert status(set())["guardrail"] == "Not enabled"
+def test_guardrail_label_names_the_score_cutoff_that_is_applied(status):
+    assert status(set())["guardrail"] == "Basic (min 0.25)"
 
 
 @pytest.mark.parametrize(
