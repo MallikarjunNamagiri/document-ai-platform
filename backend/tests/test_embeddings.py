@@ -24,3 +24,12 @@ def test_embed_query_returns_a_single_vector():
 
     emb = FastEmbedEmbeddings(model=FakeTextEmbedding())
     assert emb.embed_query("abc") == [3.0, 1.0, 0.5]
+
+
+def test_embeddings_are_a_langchain_embeddings_so_ragas_wraps_them():
+    """ragas only adapts real LangChain Embeddings; a look-alike fails answer_correctness."""
+    from langchain_core.embeddings import Embeddings
+
+    from src.core.models import FastEmbedEmbeddings
+
+    assert issubclass(FastEmbedEmbeddings, Embeddings)

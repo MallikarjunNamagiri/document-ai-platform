@@ -179,7 +179,7 @@ async def get_system_status():
         "retrieval": f"Vector (top {RETRIEVAL_TOP_K})",
         "guardrail": f"Basic (min {MIN_RELEVANCE_SCORE:.2f})",
         "evaluation": "RAGAS" if is_evaluation_available() else "Not enabled",
-        "semantic_cache_count": f"{cached_count} cached",
+        "semantic_cache_count": "Unavailable" if cached_count is None else f"{cached_count} cached",
         "match_threshold": f"{int(SEMANTIC_SIMILARITY_THRESHOLD * 100)}%"
     }
 

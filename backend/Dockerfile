@@ -1,14 +1,18 @@
 FROM python:3.11-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
+ENV PIP_DEFAULT_TIMEOUT=120 \
+    PIP_RETRIES=10 \
+    PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     FASTEMBED_CACHE_PATH=/app/cache/fastembed
 
 WORKDIR /app
 
-# Only the runtime dependencies (no PyTorch / RAGAS). See requirements-eval.txt for the optional extras.
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Runtime dependencies only by default (no PyTorch / RAGAS), so hosted images stay small.
+# Build with INSTALL_EVAL=true (docker-compose does) to add the RAGAS extras for /api/evaluate.
+ARG INSTALL_EVAL=false
+COPY requirements.txt requirements-eval.txt ./
+RUN if [ "$INSTALL_EVAL" = "true" ]; then pip install --no-cache-dir -r requirements-eval.txt;     else pip install --no-cache-dir -r requirements.txt; fi
 
 # Bake the ONNX embedding model into the image so the first upload does not download it.
 RUN python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/all-MiniLM-L6-v2')"

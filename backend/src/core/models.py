@@ -1,12 +1,13 @@
 from functools import lru_cache
 from typing import List
 
+from langchain_core.embeddings import Embeddings
 from langchain_groq import ChatGroq
 
 from src.config import GROQ_API_KEY, GROQ_MODEL, EMBEDDING_MODEL, RERANKER_MODEL, EVAL_MAX_TOKENS
 
 
-class FastEmbedEmbeddings:
+class FastEmbedEmbeddings(Embeddings):
     """ONNX-based embeddings (fastembed). Same model family as before, but no PyTorch,
     so the backend fits on small hosts. Exposes the LangChain Embeddings interface."""
 

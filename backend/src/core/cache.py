@@ -123,10 +123,10 @@ def store_semantic_cache(
         print(f"[Cache Warning] Failed to write to Upstash Redis: {e}")
 
 
-def get_cached_queries_count(doc_hash: Optional[str] = None) -> int:
-    """Returns the total number of cached queries in Upstash Redis."""
+def get_cached_queries_count(doc_hash: Optional[str] = None) -> Optional[int]:
+    """Total cached queries in Upstash Redis, or None when the cache is not configured or unreachable."""
     if not redis_client:
-        return 0
+        return None
     try:
         if doc_hash:
             return redis_client.hlen(f"cache:{doc_hash}")
@@ -135,5 +135,6 @@ def get_cached_queries_count(doc_hash: Optional[str] = None) -> int:
         for k in keys:
             total += redis_client.hlen(k)
         return total
-    except Exception:
-        return 0
+    except Exception as e:
+        print(f"[Cache Warning] Failed to count entries in Upstash Redis: {e}")
+        return None

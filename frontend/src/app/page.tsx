@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { newMessageId, patchMessage } from "@/lib/messages";
 import {
   // API_BASE,
   
@@ -26,6 +27,7 @@ interface DocInfo {
 }
 
 interface ChatMessage {
+  id: string;
   role: "user" | "assistant";
   content: string;
   cached?: boolean;
@@ -93,16 +95,17 @@ export default function DocumentAIChat() {
     try {
       const data = await selectDocument(filename);
       setCurrentDoc(data);
-      await refreshTelemetry();
       setMessages((prev) => [
         ...prev,
         {
+          id: newMessageId(),
           role: "assistant",
           content: `Loaded **${data.name}** (${data.chunks} chunks). Ready for questions!`,
           cached: false,
           sources: [],
         },
       ]);
+      await refreshTelemetry();
     } catch (err: any) {
       setErrorMessage(err.message || "Failed to load document");
     } finally {
@@ -120,16 +123,17 @@ export default function DocumentAIChat() {
     try {
       const data = await uploadDocument(file);
       setCurrentDoc(data);
-      await refreshTelemetry();
       setMessages((prev) => [
         ...prev,
         {
+          id: newMessageId(),
           role: "assistant",
           content: `Successfully uploaded and indexed **${data.name}** (${data.chunks} chunks).`,
           cached: false,
           sources: [],
         },
       ]);
+      await refreshTelemetry();
     } catch (err: any) {
       setErrorMessage(err.message || "Failed to upload document");
     } finally {
@@ -139,33 +143,20 @@ export default function DocumentAIChat() {
   };
 
   const runEvaluationForTurn = async (
-    index: number,
+    messageId: string,
     question: string,
     answer: string,
     contexts: string[]
   ) => {
-    setMessages((prev) => {
-      const updated = [...prev];
-      if (updated[index]) updated[index].isEvaluating = true;
-      return updated;
-    });
+    setMessages((prev) => patchMessage(prev, messageId, { isEvaluating: true }));
 
     try {
       const metrics = await evaluateTurn(question, answer, contexts);
-      setMessages((prev) => {
-        const updated = [...prev];
-        if (updated[index]) {
-          updated[index].evalMetrics = metrics;
-          updated[index].isEvaluating = false;
-        }
-        return updated;
-      });
+      setMessages((prev) =>
+        patchMessage(prev, messageId, { evalMetrics: metrics, isEvaluating: false })
+      );
     } catch {
-      setMessages((prev) => {
-        const updated = [...prev];
-        if (updated[index]) updated[index].isEvaluating = false;
-        return updated;
-      });
+      setMessages((prev) => patchMessage(prev, messageId, { isEvaluating: false }));
     }
   };
 
@@ -173,15 +164,16 @@ export default function DocumentAIChat() {
     if (!queryText.trim() || loading) return;
 
     setInput("");
-    const userMsg: ChatMessage = { role: "user", content: queryText };
+    const userMsg: ChatMessage = { id: newMessageId(), role: "user", content: queryText };
     setMessages((prev) => [...prev, userMsg]);
     setLoading(true);
 
     let assistantText = "";
-    const currentAssistantIdx = messages.length + 1;
+    const assistantId = newMessageId();
     setMessages((prev) => [
       ...prev,
       {
+        id: assistantId,
         role: "assistant",
         content: "",
         cached: false,
@@ -197,26 +189,22 @@ export default function DocumentAIChat() {
         messages,
         (token) => {
           assistantText += token;
-          setMessages((prev) => {
-            const next = [...prev];
-            next[next.length - 1].content = assistantText;
-            return next;
-          });
+          setMessages((prev) => patchMessage(prev, assistantId, { content: assistantText }));
         },
         async (meta) => {
-          setMessages((prev) => {
-            const next = [...prev];
-            next[next.length - 1].cached = meta.cached;
-            next[next.length - 1].sources = meta.sources;
-            next[next.length - 1].contexts = meta.contexts || [];
-            return next;
-          });
+          setMessages((prev) =>
+            patchMessage(prev, assistantId, {
+              cached: meta.cached,
+              sources: meta.sources,
+              contexts: meta.contexts || [],
+            })
+          );
           setLoading(false);
           refreshTelemetry();
 
           if (labels.canEvaluate && !meta.cached && meta.contexts?.length > 0) {
             runEvaluationForTurn(
-              currentAssistantIdx,
+              assistantId,
               queryText,
               assistantText,
               meta.contexts
@@ -225,11 +213,9 @@ export default function DocumentAIChat() {
         }
       );
     } catch (err: any) {
-      setMessages((prev) => {
-        const next = [...prev];
-        next[next.length - 1].content = `⚠️ ${err.message || "Request failed."}`;
-        return next;
-      });
+      setMessages((prev) =>
+        patchMessage(prev, assistantId, { content: `⚠️ ${err.message || "Request failed."}` })
+      );
       setLoading(false);
     }
   };
@@ -334,7 +320,7 @@ export default function DocumentAIChat() {
               <div className="flex items-center justify-between">
                 <span className="text-gray-400">Semantic Cache</span>
                 <span className="font-mono text-gray-200">
-                  {status?.semantic_cache_count || "0 cached"}
+                  {status?.semantic_cache_count || "—"}
                 </span>
               </div>
 
@@ -464,7 +450,7 @@ export default function DocumentAIChat() {
             </div>
           )}
 
-          {messages.map((m, idx) => {
+          {messages.map((m) => {
             const { mainText, followUps } =
               m.role === "assistant"
                 ? extractFollowUps(m.content)
@@ -472,7 +458,7 @@ export default function DocumentAIChat() {
 
             return (
               <div
-                key={idx}
+                key={m.id}
                 className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
               >
                 <div
