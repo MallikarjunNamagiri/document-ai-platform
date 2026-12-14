@@ -13,3 +13,18 @@ venv/
 _brag-tmp/
 .cursor/
 .deepeval/
+# Not needed at runtime: keep images small and free of local data
+data/
+faiss_index/
+*.faiss
+*.pkl
+*.pdf
+notebooks/
+tests/
+requirements-dev.txt
+.env.example
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.log

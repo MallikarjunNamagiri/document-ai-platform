@@ -20,7 +20,7 @@ def chat(monkeypatch):
     seen = SimpleNamespace(prompts=[], cached=[], rewrites=0, passages=[])
 
     class FakeLLM:
-        def stream(self, messages):
+        async def astream(self, messages):
             seen.prompts.append("\n".join(m.content for m in messages))
             yield SimpleNamespace(content="model answer")
 

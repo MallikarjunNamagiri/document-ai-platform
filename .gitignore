@@ -27,6 +27,11 @@ brag-output/
 __pycache__/
 faiss_index/
 faiss_index_data/
+*.faiss
+*.pkl
+
+# Local data: uploads are processed in memory and indexed in Qdrant, never stored here
+backend/data/
 
 # other
 brag-output/

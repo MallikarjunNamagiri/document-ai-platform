@@ -1,3 +1,14 @@
+"""DeepEval regression checks. These are LIVE tests: DeepEval's metrics call an LLM judge (OpenAI by default, so
+OPENAI_API_KEY must be set) and cost tokens. They are skipped unless `deepeval` is installed and a key is present,
+and are not run in CI. The app's own runtime scoring is RAGAS (/api/evaluate), which is a separate code path."""
+import os
+
+import pytest
+
+pytest.importorskip("deepeval")
+if not os.getenv("OPENAI_API_KEY"):
+    pytest.skip("DeepEval's default judge needs OPENAI_API_KEY", allow_module_level=True)
+
 import pytest
 from deepeval import assert_test
 from deepeval.test_case import LLMTestCase

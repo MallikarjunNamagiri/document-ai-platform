@@ -6,27 +6,72 @@ from langchain_core.documents import Document
 from src.services.ingestion import get_qdrant_client, ensure_payload_index, COLLECTION_NAME
 from src.core.models import get_embeddings
 
+logger = logging.getLogger(__name__)
+
+class DocumentStoreUnavailable(RuntimeError):
+    """The vector database is configured but could not be reached or answered with an error."""
+
+
+_SCROLL_PAGE = 256
+
+
+def _collection_exists(client) -> bool:
+    return COLLECTION_NAME in [c.name for c in client.get_collections().collections]
+
+
 def get_registered_documents_from_qdrant() -> List[Dict[str, Any]]:
-    """Retrieves unique document profiles directly from Qdrant payloads without disk access."""
-    client = get_qdrant_client()
+    """Every indexed document as {"name", "hash", "chunks"}, paging through all of Qdrant's scroll results.
+
+    An empty list means the collection is empty or does not exist yet. A database that cannot be reached raises
+    DocumentStoreUnavailable (and a missing QDRANT_URL raises QdrantNotConfigured), so callers can tell the two apart.
+    """
+    client = get_qdrant_client()  # QdrantNotConfigured propagates
     try:
-        # Scroll payload keys to identify unique doc_hash and doc_name
-        response, _ = client.scroll(
+        if not _collection_exists(client):
+            return []
+        found: Dict[str, Dict[str, Any]] = {}
+        offset = None
+        while True:
+            points, offset = client.scroll(
+                collection_name=COLLECTION_NAME,
+                limit=_SCROLL_PAGE,
+                offset=offset,
+                with_payload=["doc_name", "doc_hash"],
+                with_vectors=False,
+            )
+            for point in points:
+                payload = point.payload or {}
+                h, n = payload.get("doc_hash"), payload.get("doc_name")
+                if not (h and n):
+                    continue
+                entry = found.setdefault(h, {"name": n, "hash": h, "chunks": 0})
+                entry["chunks"] += 1
+            if offset is None:
+                break
+        return list(found.values())
+    except Exception as exc:
+        logger.exception("Could not list documents from Qdrant")
+        raise DocumentStoreUnavailable("The vector database could not be queried.") from exc
+
+
+def document_exists(doc_hash: str) -> bool:
+    """True when at least one chunk is indexed under this hash. A hash proves a document exists, nothing more:
+    it is not an authorization check (see the README's security section)."""
+    client = get_qdrant_client()  # QdrantNotConfigured propagates
+    try:
+        if not _collection_exists(client):
+            return False
+        ensure_payload_index(client)
+        result = client.count(
             collection_name=COLLECTION_NAME,
-            limit=200,
-            with_payload=["doc_name", "doc_hash"],
-            with_vectors=False
+            count_filter=Filter(must=[FieldCondition(key="doc_hash", match=MatchValue(value=doc_hash))]),
+            exact=False,
         )
-        seen = {}
-        for point in response:
-            payload = point.payload or {}
-            h = payload.get("doc_hash")
-            n = payload.get("doc_name")
-            if h and n and h not in seen:
-                seen[h] = {"name": n, "hash": h}
-        return list(seen.values())
-    except Exception:
-        return []
+        return result.count > 0
+    except Exception as exc:
+        logger.exception("Could not check that the document exists")
+        raise DocumentStoreUnavailable("The vector database could not be queried.") from exc
+
 
 def search_qdrant_with_doc_filter(query: str, doc_hash: str, top_k: int = 5) -> List[Document]:
     """Retrieves chunks isolated strictly to the target document hash."""
@@ -75,7 +120,7 @@ def fetch_document_opening(doc_hash: str, n_chunks: int) -> List[Document]:
     try:
         points = get_qdrant_client().retrieve(collection_name=COLLECTION_NAME, ids=ids, with_payload=True)
     except Exception:
-        logging.getLogger(__name__).exception("Could not read the opening of the document")
+        logger.exception("Could not read the opening of the document")
         return []
 
     payloads = sorted((p.payload or {} for p in points), key=lambda pl: pl.get("chunk_index", 0))

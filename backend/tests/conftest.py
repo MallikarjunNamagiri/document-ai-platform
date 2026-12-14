@@ -14,3 +14,18 @@ def reranker_off_by_default(monkeypatch):
     import src.core.guardrails as guardrails
 
     monkeypatch.setattr(guardrails, "RERANK_ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
+def external_services_faked(monkeypatch):
+    """No test may reach Qdrant or Groq. Chat tests see every hash as an indexed document and status probes
+    report healthy; tests about the unhappy paths override these."""
+    import src.api.endpoints as endpoints
+    from src.services import health
+
+    monkeypatch.setattr(endpoints, "document_exists", lambda doc_hash: True)
+    monkeypatch.setattr(health, "probe_llm", lambda: True)
+    monkeypatch.setattr(health, "probe_qdrant", lambda: True)
+    health.reset_cache()
+    yield
+    health.reset_cache()

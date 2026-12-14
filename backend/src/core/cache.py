@@ -1,10 +1,13 @@
 import os
 import json
 import re
+import hashlib
 import numpy as np
 from typing import Optional, Dict, Any, List
 from upstash_redis import Redis
 from src.core.models import get_embeddings
+from src.core.prompts import PROMPT_VERSION
+from src import config
 
 
 # Initialize Upstash Client using REST API
@@ -14,6 +17,27 @@ UPSTASH_TOKEN = os.getenv("UPSTASH_REDIS_REST_TOKEN")
 redis_client = None
 if UPSTASH_URL and UPSTASH_TOKEN:
     redis_client = Redis(url=UPSTASH_URL, token=UPSTASH_TOKEN)
+
+
+def cache_version() -> str:
+    """Short fingerprint of everything that can change what a stored answer would be today: the embedding model
+    (vectors from different models are not comparable), the LLM, the answer prompt, and the retrieval settings
+    that decide which passages the model sees. Change any of them and a new namespace starts empty.
+    Entries written under another fingerprint (and the old unversioned `cache:<hash>` keys) are never read;
+    they simply expire through their 7-day TTL."""
+    from src.core.guardrails import reranker_enabled  # local import: guardrails imports models, not the cache
+
+    parts = [
+        config.EMBEDDING_MODEL, config.GROQ_MODEL, PROMPT_VERSION,
+        config.RETRIEVAL_TOP_K, config.RERANK_CANDIDATES, config.RERANK_TOP_K, reranker_enabled(),
+        config.RERANKER_MODEL, config.GUARDRAIL_CONFIDENCE_THRESHOLD, config.MIN_RELEVANCE_SCORE,
+        config.RERANK_FALLBACK_TO_VECTOR, config.INTRO_QUESTIONS_ENABLED, config.INTRO_CHUNKS,
+    ]
+    return hashlib.sha256("|".join(map(str, parts)).encode()).hexdigest()[:10]
+
+
+def _doc_key(doc_hash: str) -> str:
+    return f"cache:{cache_version()}:{doc_hash}"
 
 
 def _cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
@@ -54,7 +78,7 @@ def check_semantic_cache(
 
     try:
         # Retrieve all cached entries for this document from Upstash
-        redis_key = f"cache:{doc_hash}"
+        redis_key = _doc_key(doc_hash)
         cached_items = redis_client.hgetall(redis_key)
         if not cached_items:
             return None
@@ -113,7 +137,7 @@ def store_semantic_cache(
             "vector": query_vector
         }
 
-        redis_key = f"cache:{doc_hash}"
+        redis_key = _doc_key(doc_hash)
         # Use query string as field key within document hash
         redis_client.hset(redis_key, query, json.dumps(entry))
         # Set 7-day TTL on cached document entries
@@ -129,8 +153,8 @@ def get_cached_queries_count(doc_hash: Optional[str] = None) -> Optional[int]:
         return None
     try:
         if doc_hash:
-            return redis_client.hlen(f"cache:{doc_hash}")
-        keys = redis_client.keys("cache:*")
+            return redis_client.hlen(_doc_key(doc_hash))
+        keys = redis_client.keys(f"cache:{cache_version()}:*")  # current namespace only
         total = 0
         for k in keys:
             total += redis_client.hlen(k)
