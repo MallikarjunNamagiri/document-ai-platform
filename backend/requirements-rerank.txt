@@ -1,0 +1,4 @@
+# Optional: the cross-encoder reranker used by /api/chat/stream. Pulls in PyTorch (large), so it is kept out of the
+# default deploy image. Without it the chat flow silently uses plain vector search (see /api/status "retrieval").
+-r requirements.txt
+sentence-transformers>=3.0.0

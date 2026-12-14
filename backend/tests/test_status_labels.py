@@ -16,7 +16,7 @@ def status(monkeypatch):
 
     def fetch(installed: set):
         def find_spec(name, *args):
-            if name in ("ragas", "datasets"):
+            if name in ("ragas", "datasets", "sentence_transformers"):
                 return object() if name in installed else None
             return real_find_spec(name, *args)
 
@@ -26,8 +26,16 @@ def status(monkeypatch):
     return fetch
 
 
-def test_retrieval_is_described_as_plain_vector_search(status):
+def test_retrieval_is_described_as_plain_vector_search_when_the_reranker_is_off(status):
     assert status(set())["retrieval"] == "Vector (top 4)"
+
+
+def test_retrieval_names_the_reranker_only_when_it_actually_runs(status, monkeypatch):
+    from src.core import guardrails
+
+    monkeypatch.setattr(guardrails, "RERANK_ENABLED", True)
+    label = status({"sentence_transformers"})["retrieval"]
+    assert label == "Vector (top 10) + reranker (keep 3)"
 
 
 def test_guardrail_label_names_the_score_cutoff_that_is_applied(status):

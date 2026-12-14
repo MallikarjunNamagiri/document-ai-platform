@@ -5,6 +5,7 @@ services:
       dockerfile: Dockerfile
       args:
         INSTALL_EVAL: "true"
+        INSTALL_RERANK: "true"
     container_name: doc_ai_backend
     restart: unless-stopped
     ports:

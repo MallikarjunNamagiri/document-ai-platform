@@ -1,3 +1,5 @@
+import hashlib
+import logging
 from typing import List, Dict, Any
 from qdrant_client.models import Filter, FieldCondition, MatchValue
 from langchain_core.documents import Document
@@ -61,3 +63,30 @@ def search_qdrant_with_doc_filter(query: str, doc_hash: str, top_k: int = 5) -> 
             )
         )
     return docs
+
+
+def fetch_document_opening(doc_hash: str, n_chunks: int) -> List[Document]:
+    """The first n chunks of a document in reading order (title, contents, summary).
+
+    Chunk ids are deterministic (md5 of "<doc_hash>_<index>", see index_chunks_to_qdrant), so they are read
+    directly by id: no search, no scan. Returns [] on any failure so the caller can fall back to a normal search.
+    """
+    ids = [hashlib.md5(f"{doc_hash}_{i}".encode()).hexdigest() for i in range(n_chunks)]
+    try:
+        points = get_qdrant_client().retrieve(collection_name=COLLECTION_NAME, ids=ids, with_payload=True)
+    except Exception:
+        logging.getLogger(__name__).exception("Could not read the opening of the document")
+        return []
+
+    payloads = sorted((p.payload or {} for p in points), key=lambda pl: pl.get("chunk_index", 0))
+    return [
+        Document(
+            page_content=pl.get("page_content", ""),
+            metadata={
+                "source": pl.get("doc_name", "Document"),
+                "page_number": pl.get("page_number", 1),
+                "token_count": pl.get("token_count", 0),
+            },
+        )
+        for pl in payloads
+    ]

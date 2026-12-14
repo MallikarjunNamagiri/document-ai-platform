@@ -26,6 +26,18 @@ GLOBAL_PATTERNS = [
     r"\bwhat can you do\b",
 ]
 
+# Questions about the document as a whole ("what is the objective of this document?"). No single chunk is
+# "about the objective", so similarity search misses; these are answered from the document's opening instead.
+# Kept narrow on purpose: "the purpose of the expense policy" or "summarize the leave policy" name a topic
+# inside the document, and those still need a real search.
+_THE_DOC = r"(the|this|that) ((given|provided|attached|uploaded|whole|entire) )*(knowledge )?(document|report|pdf|file|paper|study|source|text|material)"
+DOCUMENT_INTRO_PATTERNS = [
+    r"\b(objectives?|purpose|aims?|goals?) (of|for) " + _THE_DOC + r"\b",
+    r"\bwhat is " + _THE_DOC + r" about\b",
+    r"\b(summary|summarize|summarise|overview) (of|for) " + _THE_DOC + r"\b",
+    r"\b(summarize|summarise) " + _THE_DOC + r"\b",
+]
+
 GREETING_PATTERNS = [
     r"^hi\b",
     r"^hello\b",
@@ -54,6 +66,13 @@ def is_greeting_query(query: str) -> bool:
     # Remove punctuation before testing
     q_clean = re.sub(r"[^\w\s]", "", q_clean)
     return any(re.search(pat, q_clean) for pat in GREETING_PATTERNS)
+
+
+def is_document_intro_query(query: str) -> bool:
+    q = query.lower().strip().replace("what's", "what is").replace("\u2019", "'")
+    q = re.sub(r"[^\w\s']", " ", q)
+    q = re.sub(r"\s+", " ", q)
+    return any(re.search(pat, q) for pat in DOCUMENT_INTRO_PATTERNS)
 
 
 def is_global_summary_query(query: str) -> bool:

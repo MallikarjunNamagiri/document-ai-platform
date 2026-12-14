@@ -41,8 +41,25 @@ MAX_UPLOAD_BYTES = int(float(os.getenv("MAX_UPLOAD_MB", "25")) * 1024 * 1024)
 MAX_QUESTION_CHARS = int(os.getenv("MAX_QUESTION_CHARS", "1000"))
 MIN_RELEVANCE_SCORE = float(os.getenv("MIN_RELEVANCE_SCORE", "0.25"))  # cosine similarity, 0..1
 
-# For the reranker guardrail (not connected yet); a different scale from MIN_RELEVANCE_SCORE.
-GUARDRAIL_CONFIDENCE_THRESHOLD = float(os.getenv("GUARDRAIL_CONFIDENCE_THRESHOLD", "0.45"))
+# Passages sent to the model when the reranker is off.
+RETRIEVAL_TOP_K = 4
+
+# Cross-encoder reranker. Vector search fetches RERANK_CANDIDATES passages, the reranker keeps the best RERANK_TOP_K.
+# On by default; it quietly stays off when sentence-transformers is not installed (see requirements-rerank.txt).
+RERANK_ENABLED = os.getenv("RERANK_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+RERANK_CANDIDATES = int(os.getenv("RERANK_CANDIDATES", "10"))
+RERANK_TOP_K = int(os.getenv("RERANK_TOP_K", "3"))
+# When the reranker keeps nothing (every score under the cutoff), send the best vector passages instead of answering
+# "not found". Rescues vague questions the cross-encoder scores low on; the 0.25 floor still applies first.
+# "What is the objective of this document?" has no matching chunk, so it is answered from the document's opening.
+INTRO_QUESTIONS_ENABLED = os.getenv("INTRO_QUESTIONS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+INTRO_CHUNKS = int(os.getenv("INTRO_CHUNKS", "10"))
+RERANK_FALLBACK_TO_VECTOR = os.getenv("RERANK_FALLBACK_TO_VECTOR", "true").strip().lower() not in ("0", "false", "no", "off")
+# Raw cross-encoder score (a logit, roughly -11 to +7 for this model), NOT a 0..1 value like MIN_RELEVANCE_SCORE.
+# -6 was picked from nine hand-made questions on one small document: the lowest score of a correct chunk was -3.19,
+# but some unrelated chunks also scored above -6 (-1.83, -3.85, -4.5), so it is a loose cutoff. The reranker's main
+# job is ordering; the cutoff only removes clear misses. Re-tune it on your own documents.
+GUARDRAIL_CONFIDENCE_THRESHOLD = float(os.getenv("GUARDRAIL_CONFIDENCE_THRESHOLD", "-6.0"))
 SEMANTIC_SIMILARITY_THRESHOLD = float(os.getenv("SEMANTIC_SIMILARITY_THRESHOLD", "0.88"))
 
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")

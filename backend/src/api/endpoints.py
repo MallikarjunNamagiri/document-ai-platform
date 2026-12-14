@@ -8,19 +8,21 @@ from fastapi.responses import StreamingResponse
 
 from src.api.schemas import QueryRequest
 from src.core.models import get_llm
-from src.core.guardrails import question_problem, drop_weak_passages
+from src.core.guardrails import question_problem, drop_weak_passages, reranker_enabled, rerank_passages
 from src.core.cache import check_semantic_cache, store_semantic_cache, get_cached_queries_count
-from src.services.router import is_greeting_query, contextualize_question
+from src.services.router import is_greeting_query, is_document_intro_query, contextualize_question
 from src.services.evaluator import run_ragas_evaluation, is_evaluation_available, EvaluationUnavailable
 from src.services.ingestion import process_pdf_in_memory, index_chunks_to_qdrant, QdrantNotConfigured
-from src.services.qdrant_ops import get_registered_documents_from_qdrant, search_qdrant_with_doc_filter
-from src.config import MAX_UPLOAD_BYTES, GROQ_MODEL, SEMANTIC_SIMILARITY_THRESHOLD, MIN_RELEVANCE_SCORE
+from src.services.qdrant_ops import get_registered_documents_from_qdrant, search_qdrant_with_doc_filter, fetch_document_opening
+from src.config import (
+    MAX_UPLOAD_BYTES, GROQ_MODEL, SEMANTIC_SIMILARITY_THRESHOLD, MIN_RELEVANCE_SCORE,
+    RETRIEVAL_TOP_K, RERANK_CANDIDATES, RERANK_TOP_K, INTRO_QUESTIONS_ENABLED, INTRO_CHUNKS,
+)
 from langchain_core.prompts import ChatPromptTemplate
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-RETRIEVAL_TOP_K = 4
 
 class SelectDocRequest(BaseModel):
     filename: Optional[str] = None
@@ -122,17 +124,35 @@ async def chat_stream(payload: QueryRequest):
             yield "data: [DONE]\n\n"
         return StreamingResponse(cache_generator(), media_type="text/event-stream")
 
-    # Fetch relevant chunks directly from Qdrant metadata
-    try:
-        docs = search_qdrant_with_doc_filter(search_query, doc_hash, top_k=RETRIEVAL_TOP_K)
-    except QdrantNotConfigured as exc:
-        raise HTTPException(status_code=503, detail=f"Vector database is not configured. {exc}")
-    except Exception:
-        logger.exception("Document search failed")
-        raise HTTPException(status_code=502, detail="Document search failed. Please try again shortly.")
+    # Questions about the document as a whole ("what is its objective?") match no single chunk, so a search finds
+    # only unrelated text. Read the document's opening (title, contents, summary) instead; if that fails, search.
+    docs = []
+    from_opening = False
+    if INTRO_QUESTIONS_ENABLED and is_document_intro_query(search_query):
+        docs = fetch_document_opening(doc_hash, INTRO_CHUNKS)
+        from_opening = bool(docs)
 
-    # Relevance guardrail: very weak passages are not used as evidence
-    docs = drop_weak_passages(docs)
+    if not from_opening:
+        # Fetch relevant chunks directly from Qdrant metadata. With the reranker on, search wide and let it pick.
+        reranking = reranker_enabled()
+        try:
+            docs = search_qdrant_with_doc_filter(
+                search_query, doc_hash, top_k=RERANK_CANDIDATES if reranking else RETRIEVAL_TOP_K
+            )
+        except QdrantNotConfigured as exc:
+            raise HTTPException(status_code=503, detail=f"Vector database is not configured. {exc}")
+        except Exception:
+            logger.exception("Document search failed")
+            raise HTTPException(status_code=502, detail="Document search failed. Please try again shortly.")
+
+        # Relevance guardrail: very weak passages are not used as evidence
+        docs = drop_weak_passages(docs)
+
+        # Reranker: a cross-encoder re-reads each surviving passage with the question and keeps the best few.
+        # It runs after the floor above because that floor reads the vector score; the model is loaded on first use,
+        # so run it in a worker thread instead of blocking the event loop.
+        if reranking and docs:
+            docs = await asyncio.get_running_loop().run_in_executor(None, rerank_passages, search_query, docs)
 
     if not docs:
         async def empty_generator():
@@ -159,6 +179,8 @@ async def chat_stream(payload: QueryRequest):
                 await asyncio.sleep(0.005)
 
         sources = [{"source": d.metadata.get("source"), "page": d.metadata.get("page_number", 1)} for d in docs]
+        if from_opening:  # ten chunks from four pages: one chip per page, not one per chunk
+            sources = [dict(t) for t in dict.fromkeys(tuple(x.items()) for x in sources)]
         store_semantic_cache(search_query, full_text, sources, doc_hash)
 
         context_texts = [d.page_content for d in docs]
@@ -176,7 +198,10 @@ async def get_system_status():
         "model": GROQ_MODEL,
         "vector_db": "Qdrant Cloud",
         "vector_status": "Ready",
-        "retrieval": f"Vector (top {RETRIEVAL_TOP_K})",
+        "retrieval": (
+            f"Vector (top {RERANK_CANDIDATES}) + reranker (keep {RERANK_TOP_K})"
+            if reranker_enabled() else f"Vector (top {RETRIEVAL_TOP_K})"
+        ),
         "guardrail": f"Basic (min {MIN_RELEVANCE_SCORE:.2f})",
         "evaluation": "RAGAS" if is_evaluation_available() else "Not enabled",
         "semantic_cache_count": "Unavailable" if cached_count is None else f"{cached_count} cached",
