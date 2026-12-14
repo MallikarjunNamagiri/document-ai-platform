@@ -12,10 +12,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# app.include_router(api_router, prefix="")
 app.include_router(api_router, prefix="/api")
-app.include_router(api_router)
 
 @app.get("/health")
 def health_check():
+    """Liveness only: the process is up. Provider connectivity is reported by /api/status."""
     return {"status": "ok"}

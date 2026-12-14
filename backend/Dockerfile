@@ -4,7 +4,8 @@ ENV PIP_DEFAULT_TIMEOUT=120 \
     PIP_RETRIES=10 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    FASTEMBED_CACHE_PATH=/app/cache/fastembed
+    FASTEMBED_CACHE_PATH=/app/cache/fastembed \
+    HF_HOME=/app/cache/huggingface
 
 WORKDIR /app
 

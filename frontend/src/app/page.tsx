@@ -4,8 +4,6 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { newMessageId, patchMessage } from "@/lib/messages";
 import {
-  // API_BASE,
-  
   streamChatResponse,
   uploadDocument,
   fetchAvailableDocuments,
@@ -14,11 +12,15 @@ import {
   evaluateTurn,
   SystemStatus,
   RagasMetrics,
+  ChatSource,
 } from "@/lib/api";
 import { formatMetric } from "@/lib/format";
 import { engineLabels } from "@/lib/status";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
+
+function errorText(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
 
 interface DocInfo {
   name: string;
@@ -31,7 +33,7 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   cached?: boolean;
-  sources?: any[];
+  sources?: ChatSource[];
   contexts?: string[];
   evalMetrics?: RagasMetrics;
   isEvaluating?: boolean;
@@ -52,17 +54,19 @@ export default function DocumentAIChat() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const labels = engineLabels(status);
 
   const refreshTelemetry = async () => {
     try {
-      const [docsData, statusData] = await Promise.all([
+      // Independent: a failing document list must not hide the status card (and vice versa).
+      const [docsResult, statusResult] = await Promise.allSettled([
         fetchAvailableDocuments(),
         fetchSystemStatus(),
       ]);
-      setAvailableDocs(docsData.files || []);
-      setStatus(statusData);
+      if (docsResult.status === "fulfilled") setAvailableDocs(docsResult.value.files || []);
+      if (statusResult.status === "fulfilled") setStatus(statusResult.value);
     } catch {
       // Backend polling failure fallback
     }
@@ -71,6 +75,8 @@ export default function DocumentAIChat() {
   useEffect(() => {
     setMounted(true);
     refreshTelemetry();
+    // Cancel an in-flight answer when the page goes away.
+    return () => streamAbortRef.current?.abort();
   }, []);
 
   useEffect(() => {
@@ -106,8 +112,8 @@ export default function DocumentAIChat() {
         },
       ]);
       await refreshTelemetry();
-    } catch (err: any) {
-      setErrorMessage(err.message || "Failed to load document");
+    } catch (err: unknown) {
+      setErrorMessage(errorText(err, "Failed to load document"));
     } finally {
       setIsProcessing(false);
     }
@@ -134,8 +140,8 @@ export default function DocumentAIChat() {
         },
       ]);
       await refreshTelemetry();
-    } catch (err: any) {
-      setErrorMessage(err.message || "Failed to upload document");
+    } catch (err: unknown) {
+      setErrorMessage(errorText(err, "Failed to upload document"));
     } finally {
       setIsProcessing(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -182,11 +188,15 @@ export default function DocumentAIChat() {
       },
     ]);
 
+    streamAbortRef.current?.abort();
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+
     try {
       await streamChatResponse(
         queryText,
         currentDoc ? currentDoc.hash : "",
-        messages,
+        messages.map((m) => ({ role: m.role, content: m.content })),
         (token) => {
           assistantText += token;
           setMessages((prev) => patchMessage(prev, assistantId, { content: assistantText }));
@@ -202,20 +212,23 @@ export default function DocumentAIChat() {
           setLoading(false);
           refreshTelemetry();
 
-          if (labels.canEvaluate && !meta.cached && meta.contexts?.length > 0) {
+          if (labels.canEvaluate && !meta.cached && (meta.contexts?.length ?? 0) > 0) {
             runEvaluationForTurn(
               assistantId,
               queryText,
               assistantText,
-              meta.contexts
+              meta.contexts ?? []
             );
           }
-        }
+        },
+        controller.signal
       );
-    } catch (err: any) {
-      setMessages((prev) =>
-        patchMessage(prev, assistantId, { content: `⚠️ ${err.message || "Request failed."}` })
-      );
+    } catch (err: unknown) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        setMessages((prev) =>
+          patchMessage(prev, assistantId, { content: `⚠️ ${errorText(err, "Request failed.")}` })
+        );
+      }
       setLoading(false);
     }
   };
@@ -628,7 +641,7 @@ export default function DocumentAIChat() {
                       <span className="font-semibold text-gray-300 mr-1">
                         Sources:
                       </span>
-                      {m.sources.map((s: any, sIdx: number) => (
+                      {m.sources.map((s, sIdx: number) => (
                         <span
                           key={sIdx}
                           className="bg-white/5 border border-white/10 text-gray-300 px-2 py-0.5 rounded text-[11px] inline-flex items-center gap-1 font-mono"

@@ -37,6 +37,11 @@ UPSTASH_REDIS_REST_TOKEN = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
 # Upload cap (MB). Configure via your host's environment settings, never a committed .env.
 MAX_UPLOAD_BYTES = int(float(os.getenv("MAX_UPLOAD_MB", "25")) * 1024 * 1024)
 
+# /api/evaluate spends judge-LLM quota, so its inputs are bounded.
+EVAL_MAX_CONTEXTS = int(os.getenv("EVAL_MAX_CONTEXTS", "20"))
+EVAL_MAX_CONTEXT_CHARS = int(os.getenv("EVAL_MAX_CONTEXT_CHARS", "8000"))
+EVAL_MAX_TOTAL_CONTEXT_CHARS = int(os.getenv("EVAL_MAX_TOTAL_CONTEXT_CHARS", "40000"))
+
 # Basic guardrails applied to every question.
 MAX_QUESTION_CHARS = int(os.getenv("MAX_QUESTION_CHARS", "1000"))
 MIN_RELEVANCE_SCORE = float(os.getenv("MIN_RELEVANCE_SCORE", "0.25"))  # cosine similarity, 0..1
