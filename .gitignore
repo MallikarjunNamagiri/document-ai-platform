@@ -37,3 +37,10 @@ docs/
 
 # agent files
 .agents/
+
+# tutorial files
+tutorial/
+tutorial-output/
+tutorial-v2/
+tutorial-v3/
+tutorial-v3-video2/

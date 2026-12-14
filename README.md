@@ -13,6 +13,8 @@ Standard RAG architectures often suffer from cold-start latency, unbounded LLM t
 - **Zero-Disk In-Memory Ingestion**: Files are processed directly in memory; chunk vectors and contextual metadata are persisted securely in a managed vector database (Qdrant Cloud), with zero persistent local disk footprint.
 - **Sub-20ms Semantic Caching**: Upstash Serverless Redis caches query embeddings, allowing recurring answers to be returned instantly at **$0.00 marginal inference cost**.
 - **Strict Document Isolation**: Metadata payload filtering enforces multi-tenant data boundaries and prevents cross-document vector leakage.
+- **Two-Stage Retrieval**: A wide vector search (top 10) is re-read by a cross-encoder reranker that keeps the best 3 passages. It is optional (needs `sentence-transformers`) and falls back to plain vector search when it is not installed.
+- **Whole-Document Questions**: Questions such as "What is the objective of this document?" are answered from the document's opening chunks (title, contents, executive summary), because no single chunk matches them in a similarity search.
 - **Optional Quality Evaluation**: Where the evaluation packages are installed (the local Docker setup), **RAGAS** scores each new answer for Faithfulness and Context Relevancy. Answer Correctness is scored only when a reference answer is supplied.
 
 ---
@@ -47,6 +49,11 @@ Standard RAG architectures often suffer from cold-start latency, unbounded LLM t
            │            │      Relevance Guardrail       │
            │            │ (Drops passages scoring < 0.25)│
            │            └──────────────┬─────────────────┘
+           │                           ▼
+           │            ┌────────────────────────────────┐
+           │            │   Cross-Encoder Reranker       │
+           │            │ (top 10 → best 3, if installed)│
+           │            └──────────────┬─────────────────┘
            │                           │ Relevant Context
            │                           ▼
            │            ┌────────────────────────────────┐
@@ -64,6 +71,8 @@ Standard RAG architectures often suffer from cold-start latency, unbounded LLM t
                                         └────────────────┘
 ```
 
+Questions about the whole document ("what is its objective?") skip the vector search and read the document's first chunks instead (see stage 3).
+
 ### End-to-End Processing Stages
 
 #### 1. Ingestion & Metadata Layering
@@ -79,8 +88,10 @@ Standard RAG architectures often suffer from cold-start latency, unbounded LLM t
 
 #### 3. Targeted Retrieval & Guardrail Filtering
 
-- On cache misses, Qdrant executes vector search filtered strictly by the active `doc_hash`.
-- Retrieved chunks pass through a confidence threshold cutoff to eliminate irrelevant context and reduce hallucination risk.
+- On cache misses, Qdrant executes vector search filtered strictly by the active `doc_hash`. With the reranker on, it fetches the top 10 candidates; otherwise the top 4.
+- **Relevance floor:** candidates whose vector score is below `MIN_RELEVANCE_SCORE` (0.25) are dropped, which reduces hallucination risk. If nothing survives, the reply is a fixed "could not find relevant context" message and the model is not called.
+- **Cross-encoder reranker (optional):** `cross-encoder/ms-marco-MiniLM-L-6-v2` re-reads each surviving passage together with the question and keeps the best `RERANK_TOP_K` (3) above `GUARDRAIL_CONFIDENCE_THRESHOLD` (-6.0, a raw model score, not 0 to 1). If the model fails to load or run, the chat uses the vector order instead. If it keeps nothing, the top 4 vector passages are used (`RERANK_FALLBACK_TO_VECTOR`).
+- **Whole-document questions:** "objective / purpose / aim / goals of this document", "what is this document about?" and "summarize this document" are detected and answered from the first `INTRO_CHUNKS` (10) chunks, read directly by id. Questions about a topic inside the document still go through search. If the opening cannot be read, the normal search runs. The sources shown are de-duplicated to one entry per page.
 
 #### 4. Token Streaming & Telemetry
 
@@ -97,9 +108,12 @@ When evaluation is enabled, the web app calls `POST /api/evaluate` after each ne
 
 ---
 
-### Planned, Not Yet Active
+### Known Limits & Planned Work
 
-- **Cross-encoder reranking**: a module exists in `backend/src/core/guardrails.py`, but the chat flow does not call it and its dependency (`sentence-transformers`) is not installed.
+- **Hybrid search (BM25 + vector) and MMR (planned, not active)**: code exists in `backend/src/services/rag.py`, but the chat flow does not call it.
+- **Reranker cutoff is loosely tuned:** it was set from a handful of hand-made questions. It sends fewer, better-ordered passages on specific questions, but a vague question can score low on every passage and trigger the vector fallback. Re-tune `GUARDRAIL_CONFIDENCE_THRESHOLD` on your own documents.
+- **Documents with no stated objective:** the opening-chunks path gives the model the title, contents and summary, but it can only restate what the document says. A PDF without an explicit objective statement gets an answer built from whatever purpose-like text is near the start (for example an "About" page).
+- **Semantic cache keeps old answers for 7 days:** if retrieval behaviour changes, an answer cached before the change is still replayed for a similar question until it expires or is deleted.
 
 ---
 
@@ -108,7 +122,8 @@ When evaluation is enabled, the web app calls `POST /api/evaluate` after each ne
 | Capability                | Technical Mechanism                                                                        | Business Impact                                                       |
 | ------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
 | **Cost Optimization**     | Upstash Redis semantic caching                                                             | Up to **60–80% cost reduction** on redundant organizational queries   |
-| **Hallucination Control** | Relevance score floor (0.25) and a context-only prompt; cross-encoder reranking is planned | Keeps responses tied to retrieved source chunks                       |
+| **Hallucination Control** | Relevance score floor (0.25) and a context-only prompt; a cross-encoder reranker re-sorts the top 10 vector hits and keeps the best 3 (needs `sentence-transformers`; without it chat uses plain vector search) | Keeps responses tied to retrieved source chunks                       |
+| **Whole-Document Questions** | Objective, purpose or "what is this about" questions are answered from the document's first chunks, not from a similarity search | Gives a real answer to broad questions that no single chunk matches  |
 | **Stateless Scalability** | Zero local disk dependencies, managed cloud layers                                         | Supports auto-scaling, cold reboots, and multi-region deployment      |
 | **Auditability**          | Interactive page-level citations & payload inspection                                      | Improves compliance visibility for Legal, Security, and Finance teams |
 
@@ -120,8 +135,9 @@ When evaluation is enabled, the web app calls `POST /api/evaluate` after each ne
 | ------------------------ | ----------------------------------------------------------------- |
 | **Frontend**             | Next.js 14 (App Router), Tailwind CSS, React-Markdown, Remark-GFM |
 | **Backend API**          | FastAPI, Pydantic v2, Python 3.11, Uvicorn                        |
-| **LLM Engine**           | Groq Cloud (`llama-3.3-70b-versatile`)                            |
+| **LLM Engine**           | Groq Cloud (default `openai/gpt-oss-20b`, set with `GROQ_MODEL`)  |
 | **Vector Store**         | Qdrant Cloud (Managed Vector DB with Payload Layering)            |
+| **Reranker (optional)**  | `sentence-transformers` cross-encoder (`ms-marco-MiniLM-L-6-v2`)  |
 | **Semantic Cache**       | Upstash Serverless Redis (REST API)                               |
 | **Evaluation Framework** | RAGAS (Retrieval Augmented Generation Assessment)                 |
 | **Deployment Target**    | Vercel (Frontend Edge) & Render / Docker (Stateless Backend)      |
@@ -160,13 +176,26 @@ Create a `.env` file in `backend/`:
 
 ```env
 GROQ_API_KEY=your_groq_api_key
-GROQ_MODEL=llama-3.3-70b-versatile
+GROQ_MODEL=openai/gpt-oss-20b
 
 QDRANT_URL=https://your-cluster.qdrant.io:6333
 QDRANT_API_KEY=your_qdrant_api_key
 
 UPSTASH_REDIS_REST_URL=https://your-db.upstash.io
 UPSTASH_REDIS_REST_TOKEN=your_upstash_token
+```
+
+Optional retrieval settings (defaults shown; see `backend/.env.example`):
+
+```env
+MIN_RELEVANCE_SCORE=0.25            # vector-score floor
+RERANK_ENABLED=true                 # only takes effect if sentence-transformers is installed
+RERANK_CANDIDATES=10                # passages fetched before reranking
+RERANK_TOP_K=3                      # passages kept by the reranker
+GUARDRAIL_CONFIDENCE_THRESHOLD=-6.0 # raw cross-encoder score, not 0..1
+RERANK_FALLBACK_TO_VECTOR=true      # use the top vector passages when the reranker keeps nothing
+INTRO_QUESTIONS_ENABLED=true        # answer "objective of this document" questions from the opening chunks
+INTRO_CHUNKS=10                     # how many opening chunks to read
 ```
 
 ### 2. Run with Docker
@@ -221,6 +250,9 @@ docker compose -f .\docker-compose.yml up -d --force-recreate backend
 
 - **Ports:** 3000 and 8000 must be free. Stop any local `npm run dev` or `uvicorn` process first.
 - **Evaluation:** Compose sets `INSTALL_EVAL: "true"`, which adds the RAGAS packages to the backend image and makes it noticeably larger. Each evaluation also uses Groq quota.
+- **Reranker:** Compose sets `INSTALL_RERANK: "true"`, which adds `sentence-transformers` (PyTorch) and makes the backend image much larger. Hosted deploys use `requirements.txt` only, so the reranker stays off there and `/api/status` shows plain vector search. Its cutoff `GUARDRAIL_CONFIDENCE_THRESHOLD` is a raw cross-encoder score (default -6.0), not a 0 to 1 value; it was set from a few hand-made questions, so re-tune it on your documents. If the reranker keeps nothing (a vague question can score low on every passage), the chat falls back to the top 4 vector passages; set `RERANK_FALLBACK_TO_VECTOR=false` to answer "not found" instead.
+- **Stale cache after a retrieval change:** answers cached before a change keep being replayed for similar questions (7-day expiry). Delete the entry from the `cache:<doc_hash>` hash in Upstash if an old answer is wrong.
+- **Whole-document questions:** "What is the objective / purpose / aim of this document?" or "What is this document about?" match no single chunk, so a search returns unrelated text. These questions are answered from the document's first `INTRO_CHUNKS` chunks (default 10: title, contents, executive summary). A question about a topic inside the document ("the purpose of the expense policy") still uses search. Set `INTRO_QUESTIONS_ENABLED=false` to turn this off. If the opening cannot be read, the normal search runs.
 - **Backend URL:** `NEXT_PUBLIC_API_URL` is built into the frontend. To change it, edit the build argument in `docker-compose.yml` and rebuild.
 - **Semantic cache shows `Unavailable`:** the backend cannot use Upstash. Check `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, then recreate the backend.
 - **Shared data:** if `backend/.env` points at the same Qdrant or Upstash instance as a deployed site, local changes affect it too.
@@ -261,6 +293,9 @@ Use the following checks to verify the local deployment:
 - [ ] Cache hits return without invoking the LLM unnecessarily.
 - [ ] Cache misses perform vector retrieval and guardrail filtering.
 - [ ] Responses include page-level citations.
+- [ ] `/api/status` shows "Vector (top 10) + reranker (keep 3)" when the reranker is installed, or "Vector (top 4)" when it is not.
+- [ ] Asking "What is the objective of this document?" reads the opening chunks (sources are the first pages), not scattered pages.
+- [ ] Backend tests pass: `cd backend && python -m pytest --deselect tests/test_rag_eval.py` (`test_rag_eval.py` needs an OpenAI key).
 - [ ] Where evaluation is enabled, RAGAS scores appear after each new answer.
 
 ---
@@ -335,7 +370,7 @@ For enterprise deployments, extend the baseline architecture with the following 
 The platform is designed around three primary optimization levers:
 
 1. **Semantic caching** reduces repeated LLM inference for semantically similar queries.
-2. **Targeted retrieval** with a relevance floor reduces the amount of low-value context passed to the model.
+2. **Targeted retrieval** with a relevance floor and an optional reranker (top 10 candidates, best 3 kept) reduces the amount of low-value context passed to the model. The reranker adds a model load on first use and extra CPU per question, and it makes the backend image much larger.
 3. **Streaming inference** improves perceived response latency by returning generated tokens as they become available.
 
 The stated latency and cost figures are architecture targets or observed implementation characteristics and should be validated under the workload, model, region, and service configuration used in production.

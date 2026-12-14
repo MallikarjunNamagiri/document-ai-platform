@@ -1,8 +1,17 @@
+import importlib.util
 import logging
 from typing import Optional
 
 from src.core.models import get_reranker
-from src.config import GUARDRAIL_CONFIDENCE_THRESHOLD, MAX_QUESTION_CHARS, MIN_RELEVANCE_SCORE
+from src.config import (
+    GUARDRAIL_CONFIDENCE_THRESHOLD,
+    MAX_QUESTION_CHARS,
+    MIN_RELEVANCE_SCORE,
+    RERANK_ENABLED,
+    RERANK_FALLBACK_TO_VECTOR,
+    RERANK_TOP_K,
+    RETRIEVAL_TOP_K,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,24 +41,46 @@ def drop_weak_passages(docs: list) -> list:
     return kept
 
 
-# Not wired into the chat flow yet: the reranker guardrail planned as the next step.
+def reranker_enabled() -> bool:
+    """On when switched on in the settings AND sentence-transformers is installed (checked without importing it)."""
+    return RERANK_ENABLED and importlib.util.find_spec("sentence_transformers") is not None
+
 
 def rerank_documents_with_guardrail(
-    query: str, 
-    docs: list, 
-    top_k: int = 3, 
+    query: str,
+    docs: list,
+    top_k: int = 3,
     threshold: float = GUARDRAIL_CONFIDENCE_THRESHOLD
 ) -> list:
-    """Reranks candidates and discards chunks falling below the logit confidence threshold."""
+    """Reranks candidates and discards chunks scoring below the threshold.
+    Scores are the cross-encoder's raw output (not 0..1); each kept passage records it as metadata["rerank_score"]."""
     if not docs:
         return []
-    
+
     reranker = get_reranker()
     pairs = [[query, doc.page_content] for doc in docs]
     scores = reranker.predict(pairs)
-    
+
     scored_docs = list(zip(docs, scores))
     scored_docs.sort(key=lambda x: x[1], reverse=True)
-    
-    filtered_docs = [doc for doc, score in scored_docs if score >= threshold]
+
+    filtered_docs = []
+    for doc, score in scored_docs:
+        if score >= threshold:
+            doc.metadata["rerank_score"] = float(score)
+            filtered_docs.append(doc)
     return filtered_docs[:top_k]
+
+
+def rerank_passages(query: str, docs: list) -> list:
+    """The chat flow's reranking step. Chat keeps working on the vector order if the model cannot load or run,
+    and (unless switched off) when the reranker keeps nothing: a vague question can score low on every passage."""
+    try:
+        kept = rerank_documents_with_guardrail(query, docs, top_k=RERANK_TOP_K)
+    except Exception:
+        logger.exception("Reranker failed; using the vector search order instead")
+        return docs[:RETRIEVAL_TOP_K]
+    if not kept and docs and RERANK_FALLBACK_TO_VECTOR:
+        logger.warning("Reranker kept nothing; falling back to the top %d vector passages", RETRIEVAL_TOP_K)
+        return docs[:RETRIEVAL_TOP_K]
+    return kept
