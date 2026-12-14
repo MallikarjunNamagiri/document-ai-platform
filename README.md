@@ -405,12 +405,29 @@ The architecture could be adapted for the items below. **None of this is impleme
 
 ## Current Security Limitations (read before deploying)
 
-This is a **single-user personal/demo POC**. It has **no authentication and no per-user ownership**.
+This is a **single-user personal/demo POC**. The following are **not implemented**:
 
-- A document hash (SHA-256 of the file) *identifies* a document. It is **not** an access credential. Anyone who can reach the API can list every indexed document, select any of them and query it. Filtering Qdrant by `doc_hash` scopes a search to one document; it is **not** multi-tenant isolation.
-- What the API does enforce: selecting or chatting with a hash/name that is not indexed returns 404 (nothing is fabricated), uploads are size-bounded (HTTP 413) and processed in memory, and `/api/evaluate` input is bounded.
-- Keep the deployment **access-restricted** (private network, VPN, or an access-control layer in front of it) until real authentication and document-ownership authorization exist. Do not put real or confidential documents in a publicly reachable instance.
-- Shared server secrets (`GROQ_API_KEY`, `QDRANT_API_KEY`, Upstash tokens) live only in backend environment variables. Never put them in `NEXT_PUBLIC_*` variables: those are inlined into the browser bundle. The only public variable is `NEXT_PUBLIC_API_URL`.
+- Authentication (no login, API key or token on any route)
+- Per-user document ownership (indexed documents are not associated with any user)
+- Tenant-level or role-based authorization
+
+What this means in practice:
+
+- **`doc_hash` is an identifier, not an authorization mechanism.** It is the SHA-256 of the uploaded file. The backend uses it to filter Qdrant retrieval to one document, which scopes a search; it does not decide who may read that document.
+- **Anyone who can reach the API can list, select and query every indexed document**, and can upload new ones. `GET /api/documents` returns all documents with their hashes, and `/api/chat/stream` accepts any hash that is indexed.
+- **The existence check is not access control.** Selecting or chatting with a hash or name that is not indexed returns 404 (nothing is fabricated). That only rejects documents that do not exist; for a document that does exist, any caller is allowed.
+- The same applies to `/api/evaluate`, which is unauthenticated and spends Groq quota (its inputs are size-limited, but it is not rate-limited per user).
+
+Recommendations:
+
+- Keep the deployment **access-restricted** (private network, VPN, or an access-control layer in front of both frontend and backend). Do not expose it publicly.
+- **Do not upload confidential or regulated documents**, and do not point a shared instance at a Qdrant collection or Upstash database that holds data you would not show to every user of the app.
+- Treat authentication and ownership-based authorization (documents bound to an authenticated user or tenant, enforced on listing, selection, retrieval, cache and evaluation) as **prerequisites for any multi-user or production deployment**.
+
+Related:
+
+- Shared server secrets (`GROQ_API_KEY`, `QDRANT_API_KEY`, Upstash tokens) belong only in backend environment variables. Never put them in `NEXT_PUBLIC_*` variables: those are inlined into the browser bundle. The only public variable is `NEXT_PUBLIC_API_URL`.
+- Other behaviour that does exist: uploads are size-bounded (HTTP 413) and parsed in memory, and request sizes are limited on chat and evaluation. These are abuse guards, not authorization.
 
 ### Health and status
 
