@@ -39,7 +39,8 @@ def probe_llm() -> bool:
     """Lists models on Groq: authenticated, costs no tokens."""
     request = urllib.request.Request(
         "https://api.groq.com/openai/v1/models",
-        headers={"Authorization": f"Bearer {config.GROQ_API_KEY}"},
+        # Groq's edge rejects urllib's default "Python-urllib" User-Agent with a 403, so identify the client.
+        headers={"Authorization": f"Bearer {config.GROQ_API_KEY}", "User-Agent": "document-ai-platform/1.0"},
     )
     with urllib.request.urlopen(request, timeout=PROBE_TIMEOUT_SECONDS) as response:
         return 200 <= response.status < 300

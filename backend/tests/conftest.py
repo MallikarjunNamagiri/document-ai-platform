@@ -7,6 +7,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pytest
 
+from src.services import health as _health
+
+_REAL_PROBE_LLM = _health.probe_llm  # captured before the autouse fixture below replaces it
+
+
+@pytest.fixture
+def real_probe_llm():
+    return _REAL_PROBE_LLM
+
 
 @pytest.fixture(autouse=True)
 def reranker_off_by_default(monkeypatch):

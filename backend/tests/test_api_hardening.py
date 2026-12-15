@@ -246,3 +246,33 @@ def test_probes_are_cached_between_status_requests(monkeypatch):
     for _ in range(3):
         client.get("/api/status")
     assert len(calls) == 1
+
+
+def test_llm_probe_sends_a_user_agent_and_the_bearer_key(monkeypatch, real_probe_llm):
+    """Groq answers 403 to urllib's default User-Agent, which made a healthy provider look disconnected."""
+    import urllib.request
+    from src import config
+    from src.services import health
+
+    monkeypatch.setattr(config, "GROQ_API_KEY", "gsk_test")
+    seen = {}
+
+    class Resp:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(request, timeout):
+        seen["headers"] = {k.lower(): v for k, v in request.header_items()}
+        seen["timeout"] = timeout
+        return Resp()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    assert real_probe_llm() is True
+    assert seen["headers"]["authorization"] == "Bearer gsk_test"
+    assert seen["headers"]["user-agent"] and "urllib" not in seen["headers"]["user-agent"].lower()
+    assert seen["timeout"] == health.PROBE_TIMEOUT_SECONDS
